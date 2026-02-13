@@ -1,0 +1,93 @@
+#!/bin/sh
+
+help_text="Usage: pview path/to/file <layout-option>
+Layout options are:
+  landscape-2x2          horizontal sheet with 4 document page per sheet.
+  landscape-two-columns  horizontal sheet with 2 document page per sheet.
+"
+
+#ANSI escape codes for color
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+#ANSI escape codes for reset color
+NO_COLOR='\033[0m'
+
+log_error() {
+    echo "${RED}[ERROR]: ${1}${NO_COLOR}" >&2
+}
+
+log_info() {
+    echo "${GREEN}[INFO]: ${1}${NO_COLOR}"
+}
+
+usage() {
+    printf "%s\n" "$help_text"
+}
+
+print_preview() {
+
+    local INPUT_FILE="$1"
+    local LAYOUT="$2"
+
+    if [ -z "$INPUT_FILE" ]; then
+        log_error "Provide a file."
+        exit 1
+    fi
+    if [ ! -f "$INPUT_FILE" ]; then
+        log_error "${INPUT_FILE} does not exist."
+        exit 1
+    fi
+    if ! file "$INPUT_FILE" | grep -q "PDF document"; then
+        log_error "${INPUT_FILE} must be a pdf file in order to use preview."
+        exit 1
+    fi
+    if [ -z "$LAYOUT" ]; then
+        log_error "Provide a layout option."
+        exit 1
+    fi
+
+    local PDFJAM_OPTIONS=""
+    case "$LAYOUT" in
+        landscape-2x2)
+            PDFJAM_OPTIONS="--nup 2x2 --landscape"
+            ;;
+        landscape-two-columns)
+            PDFJAM_OPTIONS="--nup 2x1 --landscape"
+            ;;
+        *)
+            log_error "\`${opt}' is an invalid option."
+            usage >&2
+            exit 1
+            ;;
+    esac
+
+    log_info "Start applying layout ${LAYOUT} to ${INPUT_FILE} using pdfjam"
+    # the name of INPUT_FILE without the .pdf extension
+    local name=$(basename "$INPUT_FILE" .pdf)
+    outfile=$(mktemp "${name}-print-preview-${LAYOUT}-XXXXXX.pdf")
+    pdfjam $PDFJAM_OPTIONS "$INPUT_FILE" --outfile "$outfile"
+    if [ $? = "0" ]; then
+        log_info "The print preview is at ${outfile}."
+        log_info "To actually print the preview use:"
+        log_info "\$printer.sh print ${outfile}"
+    else
+        log_error "Something went wrong, see pdfjam log."
+        exit 1
+    fi
+}
+
+# if no arguments are provided (e.g. only $./pview.sh), print the usage
+ARGS="$@"
+if [ -z "$ARGS" ]; then
+    usage
+    exit 0
+fi
+for opt in "$@"; do
+    case "$opt" in
+        --help | -h) 
+            usage
+            exit 0
+        ;;
+    esac
+done
+print_preview "$@"

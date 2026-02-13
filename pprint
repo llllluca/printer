@@ -1,0 +1,171 @@
+#!/bin/sh
+
+# To setup HP printers install the debian package 'hp-setup'
+
+#show the default printer:
+#   $lpstat -d
+
+#how to set default printer:
+#   $lpoptions -d DeskJet_2700
+
+#list printers present on the machine and
+#whether they are enabled for printing:
+#   $lpstat -p
+
+#shows the jobs queued on the printer in input.
+#   $lpstat -o DeskJet_2700
+
+
+help_text="Usage: $0 FILE [--color] [--odd] [--even] [--printer=PRINTER_NAME]"
+
+#ANSI escape codes for color
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+#ANSI escape codes for reset color
+NO_COLOR='\033[0m'
+
+log_error() {
+    echo "${RED}[ERROR]: ${1}${NO_COLOR}" >&2
+}
+
+log_info() {
+    echo "${GREEN}[INFO]: ${1}${NO_COLOR}"
+}
+
+usage() {
+    printf "%s\n" "$help_text"
+}
+
+# Get the name of black and white color option from the options of the printer in input.
+# The names of possible colors are store in the ColorModel option.
+# ColorModel is a printer specific options, the names of the possible colors can change from printer to printer.
+# The get_black_and_white_color_option function is an heuristic that try to get the name of black and white color option.
+# To see all possible ColorModel value: $lpoptions -l -p PRINTER_NAME | grep ColorModel
+get_black_and_white_color_option() {
+
+    local PRINTER_NAME="$1"
+
+    if [ -z "$PRINTER_NAME" ]; then
+        log_error "internal error, missing PRINTER_NAME in $0 function."
+        exit 1
+    fi
+
+    # color_options is a space separeted list of color options.
+    local color_options=$(lpoptions -l -p "$PRINTER_NAME" | grep "ColorModel" | cut -d ":" -f 2 | tr --delete '*')
+    # Select only the color names that contain the string "gray" ignoring the case sensitive, then pick the color name with shortest string length.
+    local black_and_white=$(printf "%s\n" $color_options | grep -i "gray" | awk '{ print length, $0 }' | sort -n | head -1 | cut -d ' ' -f 2)
+
+    # black_and_white is empty terminate anormaly.
+    if [ -z "$black_and_white" ]; then
+        log_error "can't get the name of the black and white color options."
+        exit 1
+    fi
+
+    echo "$black_and_white"
+}
+
+# Get the name of rgb color option from the options of the printer in input.
+# The names of possible colors are store in the ColorModel option.
+# ColorModel is a printer specific options, the names of the possible colors can change from printer to printer.
+# The get_rgb_color_option function is an heuristic that try to get the name of rgb color option.
+# To see all possible ColorModel value: $lpoptions -l -p PRINTER_NAME | grep ColorModel
+get_rgb_color_option() {
+
+    local PRINTER_NAME="$1"
+
+    if [ -z "$PRINTER_NAME" ]; then
+        log_error "internal error, missing PRINTER_NAME in $0 function."
+        exit 1
+    fi
+
+    # color_options is a space separeted list of color options.
+    local color_options=$(lpoptions -l -p "$PRINTER_NAME" | grep "ColorModel" | cut -d ":" -f 2 | tr --delete '*')
+    # Select only the color names that contain the string "gray" ignoring the case sensitive, then pick the color name with shortest string length.
+    local rgb=$(printf "%s\n" $color_options | grep -i "rgb" | awk '{ print length, $0 }' | sort -n | head -1 | cut -d ' ' -f 2)
+
+    # black_and_white is empty terminate anormaly.
+    if [ -z "$rgb" ]; then
+        log_error "can't get the name of the rgb color options."
+        exit 1
+    fi
+
+    echo "$rgb"
+}
+
+send_job_to_printer() {
+
+    local INPUT_FILE="$1"
+
+    if [ -z "$INPUT_FILE" ]; then
+        log_error "Provide a file to print."
+        exit 1
+    fi
+    if [ ! -f "$INPUT_FILE" ]; then
+        log_error "file '${INPUT_FILE}' does not exist."
+        exit 1
+    fi
+    # delete $1 from the function arguments, it is already stored in INPUT_FILE 
+    shift
+
+    local DEFAULT_PRINTER=$(lpstat -d | awk '{ print $4 }')
+    local PRINTER_NAME="$DEFAULT_PRINTER"
+    for opt in "$@"; do
+        case "$opt" in
+            --printer=*)
+                PRINTER_NAME=$(echo $opt | sed 's/[^=]*=//')
+            ;;
+        esac
+    done
+
+    if [ -z "$PRINTER_NAME" ]; then
+        log_error "Provide a printer name or set a default printer."
+        exit 1
+    fi
+
+    # the default color is black and white
+    local COLOR=$(get_black_and_white_color_option "$PRINTER_NAME")
+    local PRINT_ONLY_EVEN_OR_ODD_PAGES=""
+    for opt in "$@"; do
+        case "$opt" in
+            --color)
+                # switch to color, default is black and white
+                COLOR=$(get_rgb_color_option "$PRINTER_NAME")
+                ;;
+            --even)
+                PRINT_ONLY_EVEN_OR_ODD_PAGES="-o page-set=even"
+                ;;
+            --odd)
+                PRINT_ONLY_EVEN_OR_ODD_PAGES="-o page-set=odd"
+                ;;
+            --printer=*)
+                # printer option already processed, do nothing.
+                # this case is only useful to not fall in the error case.
+                ;;
+            *)
+                log_error "\`${opt}' is an invalid option."
+                usage >&2
+                exit 1
+                ;;
+        esac
+    done
+
+    local OPTIONS="-o fit-to-page -o media=a4 -o ColorModel=${COLOR} ${PRINT_ONLY_EVEN_OR_ODD_PAGES}"
+    lp "$INPUT_FILE" "$OPTIONS" -d "$PRINTER_NAME"
+}
+
+# if no arguments are provided (e.g. only $./pprint.sh), print the usage
+ARGS="$@"
+if [ -z "$ARGS" ]; then
+    usage
+    exit 0
+fi
+for opt in "$@"; do
+    case "$opt" in
+        --help | -h) 
+            usage
+            exit 0
+        ;;
+    esac
+done
+send_job_to_printer "$@"
+
